@@ -267,6 +267,10 @@ impl App {
 
 impl EventHandler for App {
     fn update(&mut self, ctx: &mut Context) -> GameResult {
+        #[cfg(target_os = "ios")]
+        if crate::ios_scene::is_leaving() {
+            return Ok(());
+        }
         ctx.gfx.set_window_title(&format!(
             "OctaMEDIC ({} {:.0} Hz) ",
             self.video,
@@ -288,6 +292,10 @@ impl EventHandler for App {
     }
 
     fn draw(&mut self, ctx: &mut Context) -> GameResult {
+        #[cfg(target_os = "ios")]
+        if crate::ios_scene::is_leaving() {
+            return Ok(());
+        }
         let picture = self.render_screen(ctx)?;
         let mut frame = Canvas::from_frame(ctx, Color::BLACK);
         frame.set_sampler(Sampler::nearest_clamp());
@@ -304,8 +312,9 @@ impl EventHandler for App {
     }
 
     fn resize_event(&mut self, ctx: &mut Context, _width: f32, _height: f32) -> GameResult {
-        #[cfg(target_os = "ios")]
-        crate::ios_scene::reattach();
+        // No scene reattach here: resizing already reconfigures the
+        // surface, and touching the window scene again during a
+        // foreground transition crashes inside UIKit.
         self.fit_viewport(ctx);
         self.window_shape
             .resized(Instant::now(), drawable_size(ctx));

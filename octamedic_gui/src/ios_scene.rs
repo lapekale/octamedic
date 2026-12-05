@@ -16,6 +16,137 @@ use objc2_foundation::{NSObject, NSRect};
 static RECORDED_WINDOW: AtomicUsize = AtomicUsize::new(0);
 static ATTACHED_SCENE: AtomicUsize = AtomicUsize::new(0);
 static ATTACHING: AtomicBool = AtomicBool::new(false);
+static LEAVING: AtomicBool = AtomicBool::new(false);
+
+unsafe extern "C" {
+    fn NSSetUncaughtExceptionHandler(
+        handler: Option<extern "C" fn(*mut AnyObject)>,
+    );
+    fn objc_getClassList(buffer: *mut *mut AnyObject, buffer_count: i32) -> i32;
+    fn class_copyMethodList(cls: *mut AnyObject, out_count: *mut u32) -> *mut *mut AnyObject;
+    fn method_getImplementation(method: *mut AnyObject) -> usize;
+    fn method_getName(method: *mut AnyObject) -> *mut AnyObject;
+    fn sel_getName(sel: *mut AnyObject) -> *const std::ffi::c_char;
+    fn class_getName(cls: *mut AnyObject) -> *const std::ffi::c_char;
+    fn free(ptr: *mut std::ffi::c_void);
+}
+
+unsafe fn resolve_frame(address: usize) -> String {
+    unsafe {
+        let count = objc_getClassList(std::ptr::null_mut(), 0);
+        if count <= 0 {
+            return format!("{address:#x}");
+        }
+        let mut classes = vec![std::ptr::null_mut::<AnyObject>(); count as usize];
+        objc_getClassList(classes.as_mut_ptr(), count);
+        let mut best_distance = usize::MAX;
+        let mut best = String::new();
+        for class in classes {
+            if class.is_null() {
+                continue;
+            }
+            let mut method_count: u32 = 0;
+            let methods = class_copyMethodList(class, &mut method_count);
+            if methods.is_null() {
+                continue;
+            }
+            for index in 0..method_count as usize {
+                let method = *methods.add(index);
+                let implementation = method_getImplementation(method);
+                if implementation != 0 && implementation <= address {
+                    let distance = address - implementation;
+                    if distance < best_distance && distance < 0x20000 {
+                        best_distance = distance;
+                        let class_name = class_getName(class);
+                        let selector = sel_getName(method_getName(method));
+                        let class_text = if class_name.is_null() {
+                            "?".to_string()
+                        } else {
+                            std::ffi::CStr::from_ptr(class_name).to_string_lossy().into_owned()
+                        };
+                        let selector_text = if selector.is_null() {
+                            "?".to_string()
+                        } else {
+                            std::ffi::CStr::from_ptr(selector).to_string_lossy().into_owned()
+                        };
+                        best = format!("{class_text} {selector_text} +{distance}");
+                    }
+                }
+            }
+            free(methods as *mut std::ffi::c_void);
+        }
+        if best.is_empty() {
+            format!("{address:#x}")
+        } else {
+            best
+        }
+    }
+}
+
+extern "C" fn log_uncaught_exception(exception: *mut AnyObject) {
+    unsafe {
+        let Some(exception) = exception.as_ref() else {
+            return;
+        };
+        let name: *mut AnyObject = msg_send![exception, name];
+        let reason: *mut AnyObject = msg_send![exception, reason];
+        let read = |string: *mut AnyObject| -> String {
+            match string.as_ref() {
+                Some(string) => {
+                    let utf8: *const std::ffi::c_char = msg_send![string, UTF8String];
+                    if utf8.is_null() {
+                        String::new()
+                    } else {
+                        std::ffi::CStr::from_ptr(utf8).to_string_lossy().into_owned()
+                    }
+                }
+                None => String::new(),
+            }
+        };
+        let symbols: *mut AnyObject = msg_send![exception, callStackSymbols];
+        let mut frames: Vec<String> = Vec::new();
+        if let Some(symbols) = symbols.as_ref() {
+            let count: usize = msg_send![symbols, count];
+            for index in 0..count {
+                let symbol: *mut AnyObject = msg_send![symbols, objectAtIndex: index];
+                frames.push(read(symbol));
+            }
+        }
+        let mut report = format!("{}: {}\n", read(name), read(reason));
+        for frame in &frames {
+            report.push_str(frame);
+            report.push('\n');
+        }
+        if let Ok(home) = std::env::var("HOME") {
+            let _ = std::fs::write(format!("{home}/Documents/crash.txt"), &report);
+        }
+        let addresses: *mut AnyObject = msg_send![exception, callStackReturnAddresses];
+        let mut resolved: Vec<String> = Vec::new();
+        if let Some(addresses) = addresses.as_ref() {
+            let count: usize = msg_send![addresses, count];
+            for index in 3..count.min(13) {
+                let number: *mut AnyObject = msg_send![addresses, objectAtIndex: index];
+                if let Some(number) = number.as_ref() {
+                    let address: usize = msg_send![number, unsignedIntegerValue];
+                    resolved.push(format!("{index}:{}", resolve_frame(address)));
+                }
+            }
+        }
+        eprintln!("octamedic crash: {}", resolved.join(" | "));
+    }
+}
+
+pub fn is_leaving() -> bool {
+    LEAVING.load(Ordering::SeqCst)
+}
+
+fn geometry_bypass_allowed() -> bool {
+    // Startup is also "inactive" until the scene becomes active, so
+    // applicationState cannot distinguish launch from leaving. The
+    // scene callbacks set LEAVING instead: geometry is only handed
+    // back to UIKit unmodified while the app is on its way out.
+    !LEAVING.load(Ordering::SeqCst)
+}
 
 unsafe extern "C-unwind" fn recorded_make_key_and_visible(this: *mut AnyObject, _cmd: Sel) {
     RECORDED_WINDOW.store(this as usize, Ordering::SeqCst);
@@ -30,18 +161,21 @@ unsafe extern "C-unwind" fn unconverted_rect(
     rect: NSRect,
     space: *mut AnyObject,
 ) -> NSRect {
-    // Only winit's screen-space conversion is bypassed; UIKit's own
-    // conversions go through the original implementation.
-    if let Some(window) = unsafe { this.as_ref() } {
-        let screen: *mut AnyObject = unsafe { msg_send![window, screen] };
-        if let Some(screen) = unsafe { screen.as_ref() } {
-            let screen_space: *mut AnyObject = unsafe { msg_send![screen, coordinateSpace] };
-            if space == screen_space {
-                return rect;
+    // Only winit's screen-space conversion on the window is bypassed;
+    // every other conversion goes through the original implementation.
+    if let Some(view) = unsafe { this.as_ref() } {
+        let is_window: bool = unsafe { msg_send![view, isKindOfClass: class!(UIWindow)] };
+        if is_window && geometry_bypass_allowed() {
+            let screen: *mut AnyObject = unsafe { msg_send![view, screen] };
+            if let Some(screen) = unsafe { screen.as_ref() } {
+                let screen_space: *mut AnyObject = unsafe { msg_send![screen, coordinateSpace] };
+                if space == screen_space {
+                    return rect;
+                }
             }
         }
         return unsafe {
-            msg_send![window, octamedicConvertRect: rect toCoordinateSpace: space]
+            msg_send![view, octamedicConvertRect: rect toCoordinateSpace: space]
         };
     }
     rect
@@ -53,7 +187,10 @@ unsafe extern "C-unwind" fn unconverted_rect(
 // window coordinates.
 fn install_rect_conversion_fix() {
     unsafe {
-        let cls = class!(UIWindow) as *const AnyClass as *mut AnyClass;
+        // The method lives on UIView, so the replacement is added there
+        // too; adding it only to UIWindow would leave other views
+        // without the original implementation to call.
+        let cls = class!(UIView) as *const AnyClass as *mut AnyClass;
         let imp: Imp = std::mem::transmute(
             unconverted_rect
                 as unsafe extern "C-unwind" fn(*mut AnyObject, Sel, NSRect, *mut AnyObject) -> NSRect,
@@ -103,7 +240,7 @@ unsafe extern "C-unwind" fn zero_safe_area_insets(
     // views keep UIKit's values.
     if let Some(view) = unsafe { this.as_ref() } {
         let is_window: bool = unsafe { msg_send![view, isKindOfClass: class!(UIWindow)] };
-        if !is_window {
+        if !is_window || !geometry_bypass_allowed() {
             return unsafe { msg_send![view, octamedicSafeAreaInsets] };
         }
     }
@@ -120,7 +257,8 @@ unsafe extern "C-unwind" fn zero_safe_area_insets(
 // full window size.
 fn install_safe_area_fix() {
     unsafe {
-        let cls = class!(UIWindow) as *const AnyClass as *mut AnyClass;
+        // As above: safeAreaInsets is a UIView method.
+        let cls = class!(UIView) as *const AnyClass as *mut AnyClass;
         let imp: Imp = std::mem::transmute(
             zero_safe_area_insets as unsafe extern "C-unwind" fn(*mut AnyObject, Sel) -> EdgeInsets,
         );
@@ -180,6 +318,24 @@ extern_protocol!(
         #[unsafe(method(sceneWillResignActive:))]
         #[optional]
         fn scene_will_resign_active(&self, scene: *mut AnyObject);
+
+        #[unsafe(method(sceneDidEnterBackground:))]
+        #[optional]
+        fn scene_did_enter_background(&self, scene: *mut AnyObject);
+    }
+);
+
+extern_protocol!(
+    // SAFETY: The name is correct, and the protocol inherits from
+    // UISceneDelegate. Its window property is optional.
+    pub unsafe trait UIWindowSceneDelegate: UISceneDelegate {
+        #[unsafe(method(window))]
+        #[optional]
+        fn window(&self) -> *mut AnyObject;
+
+        #[unsafe(method(setWindow:))]
+        #[optional]
+        fn set_window(&self, window: *mut AnyObject);
     }
 );
 
@@ -201,6 +357,7 @@ define_class!(
             _options: *mut AnyObject,
         ) {
             unsafe {
+                LEAVING.store(false, Ordering::SeqCst);
                 ensure_launched();
                 attach_windows(scene);
                 schedule_attach(self, scene);
@@ -210,23 +367,48 @@ define_class!(
         #[unsafe(method(sceneDidBecomeActive:))]
         fn scene_did_become_active(&self, scene: *mut AnyObject) {
             unsafe {
-                forward_to_app_delegate(sel!(applicationDidBecomeActive:));
+                // ggez ignores Resumed/Suspended, and forwarding them
+                // synchronously makes winit process events inside the
+                // scene transition, which crashes in UIKit. Only the
+                // window attach is needed here.
+                LEAVING.store(false, Ordering::SeqCst);
                 attach_windows(scene);
-                schedule_attach(self, scene);
             }
         }
 
         #[unsafe(method(sceneWillEnterForeground:))]
-        fn scene_will_enter_foreground(&self, scene: *mut AnyObject) {
-            unsafe {
-                attach_windows(scene);
-                schedule_attach(self, scene);
-            }
+        fn scene_will_enter_foreground(&self, _scene: *mut AnyObject) {
+            // Wait for sceneDidBecomeActive; touching the window
+            // scene mid-transition crashes inside UIKit.
         }
 
         #[unsafe(method(sceneWillResignActive:))]
         fn scene_will_resign_active(&self, _scene: *mut AnyObject) {
-            unsafe { forward_to_app_delegate(sel!(applicationWillResignActive:)) }
+            // See sceneDidBecomeActive: no synchronous forwarding.
+            LEAVING.store(true, Ordering::SeqCst);
+            unsafe { remove_window_gesture_recognizers() };
+        }
+
+        #[unsafe(method(sceneDidEnterBackground:))]
+        fn scene_did_enter_background(&self, _scene: *mut AnyObject) {
+            LEAVING.store(true, Ordering::SeqCst);
+        }
+    }
+
+    unsafe impl UIWindowSceneDelegate for OctaMEDICSceneDelegate {
+        #[unsafe(method(window))]
+        fn window(&self) -> *mut AnyObject {
+            // UIKit asks the window-scene delegate for its window
+            // during scene transitions; answer with winit's window
+            // instead of nil.
+            RECORDED_WINDOW.load(Ordering::SeqCst) as *mut AnyObject
+        }
+
+        #[unsafe(method(setWindow:))]
+        fn set_window(&self, window: *mut AnyObject) {
+            if !window.is_null() {
+                RECORDED_WINDOW.store(window as usize, Ordering::SeqCst);
+            }
         }
     }
 
@@ -248,7 +430,18 @@ unsafe fn schedule_attach(delegate: &OctaMEDICSceneDelegate, scene: *mut AnyObje
 
 /// Registers the scene delegate class so UIKit can find it by the name in the
 /// scene manifest. Call before the event loop starts.
+fn install_example_song() {
+    if let Ok(home) = std::env::var("HOME") {
+        let path = format!("{home}/Documents/example.mmd0");
+        if !std::path::Path::new(&path).exists() {
+            let _ = std::fs::write(path, include_bytes!("../../example_meds/example.mmd0"));
+        }
+    }
+}
+
 pub fn register() {
+    install_example_song();
+    unsafe { NSSetUncaughtExceptionHandler(Some(log_uncaught_exception)) };
     install_window_recorder();
     install_rect_conversion_fix();
     install_safe_area_fix();
@@ -257,10 +450,48 @@ pub fn register() {
     // UISceneDelegate protocol is already registered when the class is
     // created; force the scene classes to load and add it explicitly.
     let _ = class!(UIScene);
-    if let Some(protocol) = AnyProtocol::get(c"UISceneDelegate") {
-        unsafe {
-            objc2::ffi::class_addProtocol(cls as *const AnyClass as *mut AnyClass, protocol);
+    let _ = class!(UIWindowScene);
+    for name in [c"UISceneDelegate", c"UIWindowSceneDelegate"] {
+        if let Some(protocol) = AnyProtocol::get(name) {
+            unsafe {
+                objc2::ffi::class_addProtocol(cls as *const AnyClass as *mut AnyClass, protocol);
+            }
         }
+    }
+}
+
+// The leave crash is a gesture recognizer resetting during touch
+// delivery and inserting a nil touch. winit reads touches directly
+// and needs no recognizers, so remove any from the view tree.
+unsafe fn remove_gesture_recognizers(view: &AnyObject) {
+    unsafe {
+        let recognizers: *mut AnyObject = msg_send![view, gestureRecognizers];
+        if let Some(recognizers) = recognizers.as_ref() {
+            let count: usize = msg_send![recognizers, count];
+            for index in 0..count {
+                let recognizer: *mut AnyObject = msg_send![recognizers, objectAtIndex: index];
+                if let Some(recognizer) = recognizer.as_ref() {
+                    let _: () = msg_send![view, removeGestureRecognizer: recognizer];
+                }
+            }
+        }
+        let subviews: *mut AnyObject = msg_send![view, subviews];
+        if let Some(subviews) = subviews.as_ref() {
+            let count: usize = msg_send![subviews, count];
+            for index in 0..count {
+                let subview: *mut AnyObject = msg_send![subviews, objectAtIndex: index];
+                if let Some(subview) = subview.as_ref() {
+                    remove_gesture_recognizers(subview);
+                }
+            }
+        }
+    }
+}
+
+unsafe fn remove_window_gesture_recognizers() {
+    let recorded = RECORDED_WINDOW.load(Ordering::SeqCst) as *mut AnyObject;
+    if let Some(window) = recorded.as_ref() {
+        unsafe { remove_gesture_recognizers(window) };
     }
 }
 
@@ -316,21 +547,33 @@ unsafe fn attach_windows_inner(scene: *mut AnyObject) {
         let Some(window) = window.as_ref() else {
             continue;
         };
-        let _: () = msg_send![window, setWindowScene: scene];
+        // Re-setting the scene or key status during a foreground
+        // transition can disturb UIKit's scene bookkeeping; only do
+        // it when the window is not already in this scene.
+        let current_scene: *mut AnyObject = msg_send![window, windowScene];
+        if current_scene as usize != scene_ptr {
+            let _: () = msg_send![window, setWindowScene: scene];
+        }
         if let Some(bounds) = bounds {
             let _: () = msg_send![window, setFrame: bounds];
         }
-        let _: () = msg_send![window, makeKeyAndVisible];
+        let is_key: bool = msg_send![window, isKeyWindow];
+        let is_hidden: bool = msg_send![window, isHidden];
+        if !is_key || is_hidden {
+            let _: () = msg_send![window, makeKeyAndVisible];
+        }
         let window_bounds: NSRect = msg_send![window, bounds];
         // The bounds origin is offset by the rotation; the root view
         // fills the window from a zero origin.
         let mut view_frame = window_bounds;
         view_frame.origin.x = 0.0;
         view_frame.origin.y = 0.0;
+        remove_gesture_recognizers(window);
         let root: *mut AnyObject = msg_send![window, rootViewController];
         if let Some(root) = root.as_ref() {
             let view: *mut AnyObject = msg_send![root, view];
             if let Some(view) = view.as_ref() {
+                remove_gesture_recognizers(view);
                 let _: () = msg_send![view, setAutoresizingMask: 18usize];
                 let _: () = msg_send![view, setFrame: view_frame];
                 let _: () = msg_send![view, layoutIfNeeded];
@@ -430,18 +673,5 @@ unsafe fn ensure_launched() {
     if let Some(delegate) = delegate.as_ref() {
         eprintln!("octamedic ios_scene: delivering didFinishLaunching to winit");
         let _: bool = msg_send![delegate, application: app didFinishLaunchingWithOptions: std::ptr::null_mut::<AnyObject>()];
-    }
-}
-
-// Sends an app-delegate life-cycle message to winit's delegate, which is
-// where its Resumed/Suspended events come from.
-unsafe fn forward_to_app_delegate(selector: Sel) {
-    let app: *mut AnyObject = msg_send![class!(UIApplication), sharedApplication];
-    let Some(app) = app.as_ref() else {
-        return;
-    };
-    let delegate: *mut AnyObject = msg_send![app, delegate];
-    if let Some(delegate) = delegate.as_ref() {
-        let _: *mut AnyObject = msg_send![delegate, performSelector: selector withObject: app];
     }
 }
