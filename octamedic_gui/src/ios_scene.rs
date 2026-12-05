@@ -4,7 +4,7 @@
 //! connecting scene and forwards the active/resigned transitions to the app
 //! delegate, where winit turns them into Resumed/Suspended events.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use objc2::runtime::{AnyClass, AnyObject, AnyProtocol, Imp, NSObjectProtocol, Sel};
 use objc2::{ClassType, class, define_class, extern_protocol, msg_send, sel};
@@ -15,6 +15,7 @@ use objc2_foundation::{NSObject, NSRect};
 // scene yet, so the scene delegate cannot find winit's window that way.
 static RECORDED_WINDOW: AtomicUsize = AtomicUsize::new(0);
 static ATTACHED_SCENE: AtomicUsize = AtomicUsize::new(0);
+static ATTACHING: AtomicBool = AtomicBool::new(false);
 
 unsafe extern "C-unwind" fn recorded_make_key_and_visible(this: *mut AnyObject, _cmd: Sel) {
     RECORDED_WINDOW.store(this as usize, Ordering::SeqCst);
@@ -24,11 +25,25 @@ unsafe extern "C-unwind" fn recorded_make_key_and_visible(this: *mut AnyObject, 
 }
 
 unsafe extern "C-unwind" fn unconverted_rect(
-    _this: *mut AnyObject,
+    this: *mut AnyObject,
     _cmd: Sel,
     rect: NSRect,
-    _space: *mut AnyObject,
+    space: *mut AnyObject,
 ) -> NSRect {
+    // Only winit's screen-space conversion is bypassed; UIKit's own
+    // conversions go through the original implementation.
+    if let Some(window) = unsafe { this.as_ref() } {
+        let screen: *mut AnyObject = unsafe { msg_send![window, screen] };
+        if let Some(screen) = unsafe { screen.as_ref() } {
+            let screen_space: *mut AnyObject = unsafe { msg_send![screen, coordinateSpace] };
+            if space == screen_space {
+                return rect;
+            }
+        }
+        return unsafe {
+            msg_send![window, octamedicConvertRect: rect toCoordinateSpace: space]
+        };
+    }
     rect
 }
 
@@ -68,10 +83,30 @@ struct EdgeInsets {
     right: f64,
 }
 
+unsafe impl objc2::Encode for EdgeInsets {
+    const ENCODING: objc2::Encoding = objc2::Encoding::Struct(
+        "UIEdgeInsets",
+        &[
+            objc2::Encoding::Double,
+            objc2::Encoding::Double,
+            objc2::Encoding::Double,
+            objc2::Encoding::Double,
+        ],
+    );
+}
+
 unsafe extern "C-unwind" fn zero_safe_area_insets(
-    _this: *mut AnyObject,
+    this: *mut AnyObject,
     _cmd: Sel,
 ) -> EdgeInsets {
+    // Only the window's insets are zeroed (winit reads those); other
+    // views keep UIKit's values.
+    if let Some(view) = unsafe { this.as_ref() } {
+        let is_window: bool = unsafe { msg_send![view, isKindOfClass: class!(UIWindow)] };
+        if !is_window {
+            return unsafe { msg_send![view, octamedicSafeAreaInsets] };
+        }
+    }
     EdgeInsets {
         top: 0.0,
         left: 0.0,
@@ -232,6 +267,16 @@ pub fn register() {
 // Puts winit's window into the scene and shows it. winit creates its window
 // before the scene connects, so without this it stays invisible.
 unsafe fn attach_windows(scene: *mut AnyObject) {
+    // Layout during attach can deliver a resize, which reattaches;
+    // UIKit does not tolerate nested scene changes.
+    if ATTACHING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    attach_windows_inner(scene);
+    ATTACHING.store(false, Ordering::SeqCst);
+}
+
+unsafe fn attach_windows_inner(scene: *mut AnyObject) {
     let scene_ptr = scene as usize;
     let Some(scene) = scene.as_ref() else {
         return;

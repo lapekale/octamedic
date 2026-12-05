@@ -331,8 +331,16 @@ impl EventHandler for App {
         x: f32,
         y: f32,
     ) -> GameResult {
-        // presses in the bars around the screen would land on its edge
-        if !self.viewport.contains([x, y]) {
+        // presses in the bars around the screen would land on its edge;
+        // touches arrive offset by the window origin, like mouse_event
+        #[cfg(target_os = "ios")]
+        let [check_x, check_y] = {
+            let [ox, oy] = crate::ios_scene::touch_origin();
+            [x - ox, y - oy]
+        };
+        #[cfg(not(target_os = "ios"))]
+        let [check_x, check_y] = [x, y];
+        if !self.viewport.contains([check_x, check_y]) {
             return Ok(());
         }
         if let Some(button) = mouse_button(button) {
