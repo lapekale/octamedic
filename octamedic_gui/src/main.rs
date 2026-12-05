@@ -25,6 +25,8 @@ mod crash_log;
 mod framework;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(target_os = "ios")]
+mod ios_scene;
 
 // just the file's name in the error, a whole path doesn't fit in the notification bar
 fn load_project() -> Result<OctamedicProject, String> {
@@ -47,6 +49,8 @@ const MONITOR_SHARE: f32 = 0.9;
 const GRAPHICS_VARIABLE: &str = "OCTAMEDIC_GRAPHICS";
 
 fn main() {
+    #[cfg(target_os = "ios")]
+    ios_scene::register();
     crash_log::log_panics();
     crash_log::log_records();
     // shown once the window's open, there's no console to print them to on Windows

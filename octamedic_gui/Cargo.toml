@@ -32,5 +32,10 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_Shel
 # to answer the app delegate's applicationShouldTerminate:, cpal builds it already
 objc2 = "0.6.4"
 
+[target.'cfg(target_os = "ios")'.dependencies]
+# for the scene delegate iOS 27 requires; both already in Cargo.lock
+objc2 = "0.6.4"
+objc2-foundation = "0.3.2"
+
 [lints]
 workspace = true

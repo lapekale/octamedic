@@ -205,6 +205,11 @@ impl App {
 
     fn mouse_event(&mut self, ctx: &Context, x: f32, y: f32, event: impl FnOnce(Point) -> Event) {
         self.state.mouse_mods = self.with_amiga(ctx.keyboard.active_mods());
+        #[cfg(target_os = "ios")]
+        let [x, y] = {
+            let [ox, oy] = crate::ios_scene::touch_origin();
+            [x - ox, y - oy]
+        };
         self.pointer = screen(self.video).to_screen(self.viewport, [x, y]);
         self.dispatch(event(self.pointer));
     }
@@ -299,6 +304,8 @@ impl EventHandler for App {
     }
 
     fn resize_event(&mut self, ctx: &mut Context, _width: f32, _height: f32) -> GameResult {
+        #[cfg(target_os = "ios")]
+        crate::ios_scene::reattach();
         self.fit_viewport(ctx);
         self.window_shape
             .resized(Instant::now(), drawable_size(ctx));
@@ -592,6 +599,14 @@ fn screen_image(ctx: &Context, video: VideoStandard) -> Image {
 
 fn drawable_size(ctx: &Context) -> [f32; 2] {
     let (width, height) = ctx.gfx.drawable_size();
+    // winit reports the iOS inner size in screen space, which swaps the
+    // axes for a landscape window; the Metal drawable is landscape.
+    #[cfg(target_os = "ios")]
+    let (width, height) = if width < height {
+        (height, width)
+    } else {
+        (width, height)
+    };
     return [width, height];
 }
 

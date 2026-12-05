@@ -1,0 +1,234 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		AA1000012E00000100000001 /* OctaMEDICSignApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2000012E00000100000001 /* OctaMEDICSignApp.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		AA2000012E00000100000001 /* OctaMEDICSignApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OctaMEDICSignApp.swift; sourceTree = "<group>"; };
+		AA2000022E00000100000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		AA2000032E00000100000001 /* OctaMEDIC.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = OctaMEDIC.app; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		AA5000022E00000100000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		AA3000012E00000100000001 = {
+			isa = PBXGroup;
+			children = (
+				AA3000022E00000100000001 /* OctaMEDICSign */,
+				AA3000032E00000100000001 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		AA3000022E00000100000001 /* OctaMEDICSign */ = {
+			isa = PBXGroup;
+			children = (
+				AA2000012E00000100000001 /* OctaMEDICSignApp.swift */,
+				AA2000022E00000100000001 /* Info.plist */,
+			);
+			path = OctaMEDICSign;
+			sourceTree = "<group>";
+		};
+		AA3000032E00000100000001 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				AA2000032E00000100000001 /* OctaMEDIC.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		AA4000012E00000100000001 /* OctaMEDICSign */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = AA7000022E00000100000001 /* Build configuration list for PBXNativeTarget "OctaMEDICSign" */;
+			buildPhases = (
+				AA5000012E00000100000001 /* Sources */,
+				AA5000022E00000100000001 /* Frameworks */,
+				AA5000032E00000100000001 /* Resources */,
+				AA5000042E00000100000001 /* Build OctaMEDIC (Rust) */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = OctaMEDICSign;
+			productName = OctaMEDICSign;
+			productReference = AA2000032E00000100000001 /* OctaMEDIC.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		AA6000012E00000100000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					AA4000012E00000100000001 = {
+						CreatedOnToolsVersion = 16.0;
+					};
+				};
+			};
+			buildConfigurationList = AA7000012E00000100000001 /* Build configuration list for PBXProject "OctaMEDICSign" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = AA3000012E00000100000001;
+			productRefGroup = AA3000032E00000100000001 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				AA4000012E00000100000001 /* OctaMEDICSign */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		AA5000032E00000100000001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		AA5000042E00000100000001 /* Build OctaMEDIC (Rust) */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+			);
+			name = "Build OctaMEDIC (Rust)";
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -e\nexport PATH=\"$HOME/.cargo/bin:$PATH\"\ncd \"$SRCROOT\"\ncargo build -p octamedic_gui --target aarch64-apple-ios\ncp \"target/aarch64-apple-ios/debug/octamedic_gui\" \"$TARGET_BUILD_DIR/$EXECUTABLE_PATH\"\nchmod +x \"$TARGET_BUILD_DIR/$EXECUTABLE_PATH\"\nENT=\"$TARGET_TEMP_DIR/$PRODUCT_NAME.app.xcent\"\nif [ -f \"$ENT\" ]; then codesign --force --sign \"$EXPANDED_CODE_SIGN_IDENTITY\" --entitlements \"$ENT\" \"$TARGET_BUILD_DIR/$WRAPPER_NAME\"; else codesign --force --sign \"$EXPANDED_CODE_SIGN_IDENTITY\" \"$TARGET_BUILD_DIR/$WRAPPER_NAME\"; fi\n";
+			showEnvVarsInLog = 0;
+		};
+/* End PBXShellScriptBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		AA5000012E00000100000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA1000012E00000100000001 /* OctaMEDICSignApp.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		AA8000012E00000100000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		AA8000022E00000100000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		AA8000032E00000100000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 5ZNBB58RYW;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = OctaMEDICSign/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				MARKETING_VERSION = 0.0.4;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.luke10x.octamedic;
+				PRODUCT_NAME = OctaMEDIC;
+				SWIFT_VERSION = 5.0;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		AA8000042E00000100000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 5ZNBB58RYW;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = OctaMEDICSign/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				MARKETING_VERSION = 0.0.4;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.luke10x.octamedic;
+				PRODUCT_NAME = OctaMEDIC;
+				SWIFT_VERSION = 5.0;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		AA7000012E00000100000001 /* Build configuration list for PBXProject "OctaMEDICSign" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				AA8000012E00000100000001 /* Debug */,
+				AA8000022E00000100000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		AA7000022E00000100000001 /* Build configuration list for PBXNativeTarget "OctaMEDICSign" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				AA8000032E00000100000001 /* Debug */,
+				AA8000042E00000100000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = AA6000012E00000100000001 /* Project object */;
+}
