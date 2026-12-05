@@ -59,6 +59,51 @@ fn install_rect_conversion_fix() {
     }
 }
 
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct EdgeInsets {
+    top: f64,
+    left: f64,
+    bottom: f64,
+    right: f64,
+}
+
+unsafe extern "C-unwind" fn zero_safe_area_insets(
+    _this: *mut AnyObject,
+    _cmd: Sel,
+) -> EdgeInsets {
+    EdgeInsets {
+        top: 0.0,
+        left: 0.0,
+        bottom: 0.0,
+        right: 0.0,
+    }
+}
+
+// winit subtracts the safe area from its inner size, but this is a
+// full-screen app: the surface, viewport, and touch mapping all use the
+// full window size.
+fn install_safe_area_fix() {
+    unsafe {
+        let cls = class!(UIWindow) as *const AnyClass as *mut AnyClass;
+        let imp: Imp = std::mem::transmute(
+            zero_safe_area_insets as unsafe extern "C-unwind" fn(*mut AnyObject, Sel) -> EdgeInsets,
+        );
+        objc2::ffi::class_addMethod(
+            cls,
+            sel!(octamedicSafeAreaInsets),
+            imp,
+            c"{UIEdgeInsets=dddd}@:".as_ptr(),
+        );
+        let original = objc2::ffi::class_getInstanceMethod(cls, sel!(safeAreaInsets));
+        let replacement =
+            objc2::ffi::class_getInstanceMethod(cls, sel!(octamedicSafeAreaInsets));
+        if !original.is_null() && !replacement.is_null() {
+            objc2::ffi::method_exchangeImplementations(original as *mut _, replacement as *mut _);
+        }
+    }
+}
+
 // Records every window that is made key and visible, so the scene delegate
 // can attach winit's window to the scene when it connects.
 fn install_window_recorder() {
@@ -171,6 +216,7 @@ unsafe fn schedule_attach(delegate: &OctaMEDICSceneDelegate, scene: *mut AnyObje
 pub fn register() {
     install_window_recorder();
     install_rect_conversion_fix();
+    install_safe_area_fix();
     let cls = OctaMEDICSceneDelegate::class();
     // The protocol conformance declared above is only added if UIKit's
     // UISceneDelegate protocol is already registered when the class is
@@ -287,7 +333,11 @@ pub fn touch_origin() -> [f32; 2] {
             return [0.0, 0.0];
         };
         let bounds: NSRect = msg_send![window, bounds];
-        let scale: f64 = msg_send![window, contentScaleFactor];
+        let screen: *mut AnyObject = msg_send![window, screen];
+        let scale: f64 = match screen.as_ref() {
+            Some(screen) => msg_send![screen, scale],
+            None => 1.0,
+        };
         [
             (bounds.origin.x * scale) as f32,
             (bounds.origin.y * scale) as f32,
