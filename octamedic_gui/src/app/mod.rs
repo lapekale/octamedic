@@ -17,6 +17,8 @@ pub mod fullscreen;
 pub mod header;
 pub mod history;
 pub mod icon;
+#[cfg(all(feature = "ios-overlay", target_os = "ios"))]
+pub mod ios_overlay;
 pub mod keybinds;
 pub mod keypad;
 pub mod main;

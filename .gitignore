@@ -20,5 +20,12 @@ target
 #  option (not recommended) you can uncomment the following to ignore the entire idea folder.
 .idea/
 
+# macOS Finder metadata
+.DS_Store
+
+# Xcode per-user state
+**/xcuserdata/
+*.xcuserstate
+
 # reference material that is not ours to share
 /docs/reference/

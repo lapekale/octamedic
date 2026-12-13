@@ -2601,6 +2601,7 @@ dependencies = [
  "log",
  "mmd",
  "objc2 0.6.4",
+ "objc2-foundation",
  "octamedic_config",
  "octamedic_core",
  "octamedic_util",

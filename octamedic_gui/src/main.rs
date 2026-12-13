@@ -33,7 +33,10 @@ mod framework;
 mod ggez_runner;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(not(target_os = "ios"))]
 mod software;
+#[cfg(target_os = "ios")]
+mod ios_scene;
 #[cfg(windows)]
 mod system_keys;
 
@@ -58,6 +61,8 @@ const MONITOR_SHARE: f32 = 0.9;
 const GRAPHICS_VARIABLE: &str = "OCTAMEDIC_GRAPHICS";
 
 fn main() {
+    #[cfg(target_os = "ios")]
+    ios_scene::register();
     crash_log::log_panics();
     crash_log::log_records();
     // shown once the window's open, there's no console to print them to on Windows
@@ -126,6 +131,13 @@ fn run(
     config_path: Option<PathBuf>,
     errors: &[String],
 ) -> GameResult<Infallible> {
+    #[cfg(target_os = "ios")]
+    let graphics = if graphics == GraphicsBackend::Software {
+        GraphicsBackend::Auto
+    } else {
+        graphics
+    };
+    #[cfg(not(target_os = "ios"))]
     if graphics == GraphicsBackend::Software {
         return software::run_software(project, config, config_path, errors);
     }

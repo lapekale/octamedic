@@ -20,6 +20,9 @@ use rustuition::{
     target::{Framebuffer, RenderTarget, Rgba},
 };
 
+#[cfg(all(feature = "ios-overlay", target_os = "ios"))]
+use rustuition::palette::IntuitionColorPalette;
+
 #[cfg(target_os = "macos")]
 use crate::macos;
 use crate::{
@@ -176,6 +179,11 @@ impl App {
         return self.state.screen_filters.is_active();
     }
 
+    #[cfg(all(feature = "ios-overlay", target_os = "ios"))]
+    pub fn palette(&self) -> &IntuitionColorPalette {
+        return &self.state.palette;
+    }
+
     // vsync is off, frames get paced to the PAL or NTSC rate by hand. fixed schedule so
     // oversleeping doesn't pile up, a late frame just restarts it, no catching up
     pub fn wait_for_next_frame(&mut self) {
@@ -320,6 +328,11 @@ impl App {
 
     fn mouse_event(&mut self, x: f32, y: f32, event: impl FnOnce(Point) -> Event) {
         self.state.mouse_mods = self.with_amiga(self.mods);
+        #[cfg(target_os = "ios")]
+        let [x, y] = {
+            let [ox, oy] = crate::ios_scene::touch_origin();
+            [x - ox, y - oy]
+        };
         self.pointer = screen(self.video).to_screen(self.viewport, [x, y]);
         self.dispatch(event(self.pointer));
     }
@@ -406,11 +419,41 @@ impl App {
         self.mouse_event(x, y, |pos| Event::MouseMove { pos });
     }
 
+    #[cfg(all(feature = "ios-overlay", target_os = "ios"))]
+    pub fn move_pointer_by(&mut self, delta: [f32; 2]) {
+        let screen = screen(self.video);
+        self.pointer = Point::new(
+            (self.pointer.x + delta[0].round() as i32).clamp(0, screen.width - 1),
+            (self.pointer.y + delta[1].round() as i32).clamp(0, screen.height - 1),
+        );
+        let pos = self.pointer;
+        self.dispatch(Event::MouseMove { pos });
+    }
+
+    #[cfg(all(feature = "ios-overlay", target_os = "ios"))]
+    pub fn click_pointer(&mut self) {
+        let pos = self.pointer;
+        self.dispatch(Event::MouseDown {
+            pos,
+            button: event::MouseButton::Left,
+        });
+        self.dispatch(Event::MouseUp {
+            pos,
+            button: event::MouseButton::Left,
+        });
+    }
+
     /// At the pointer, which is at `x`, `y` now. A touch is the left button.
     pub fn mouse_button(&mut self, button: event::MouseButton, pressed: bool, x: f32, y: f32) {
         self.window_pointer = [x, y];
-        // presses in the bars around the screen would land on its edge
-        if pressed && !self.viewport.contains([x, y]) {
+        #[cfg(target_os = "ios")]
+        let [check_x, check_y] = {
+            let [ox, oy] = crate::ios_scene::touch_origin();
+            [x - ox, y - oy]
+        };
+        #[cfg(not(target_os = "ios"))]
+        let [check_x, check_y] = [x, y];
+        if pressed && !self.viewport.contains([check_x, check_y]) {
             return;
         }
         if button == event::MouseButton::Right {

@@ -16,6 +16,9 @@ use crate::{
     framework::{event::from_winit_button, keys},
 };
 
+#[cfg(all(feature = "ios-overlay", target_os = "ios"))]
+use crate::app::ios_overlay::{Action, Overlay};
+
 pub struct GgezRunner {
     app: App,
     // native res, scaled up into the window
@@ -23,6 +26,12 @@ pub struct GgezRunner {
     // what `screen` is sized for
     screen_video: VideoStandard,
     cursor: Image,
+    #[cfg(all(feature = "ios-overlay", target_os = "ios"))]
+    overlay: Overlay,
+    #[cfg(all(feature = "ios-overlay", target_os = "ios"))]
+    overlay_key: Option<keys::KeyCode>,
+    #[cfg(all(feature = "ios-overlay", target_os = "ios"))]
+    overlay_stick: bool,
 }
 
 impl GgezRunner {
@@ -33,6 +42,12 @@ impl GgezRunner {
             screen: screen_image(ctx, video),
             screen_video: video,
             cursor: Image::from_bytes(ctx, CURSOR)?,
+            #[cfg(all(feature = "ios-overlay", target_os = "ios"))]
+            overlay: Overlay::new(ctx)?,
+            #[cfg(all(feature = "ios-overlay", target_os = "ios"))]
+            overlay_key: None,
+            #[cfg(all(feature = "ios-overlay", target_os = "ios"))]
+            overlay_stick: false,
             app,
         });
     }
@@ -83,6 +98,34 @@ impl GgezRunner {
 
 impl EventHandler for GgezRunner {
     fn update(&mut self, ctx: &mut Context) -> GameResult {
+        #[cfg(target_os = "ios")]
+        if crate::ios_scene::is_leaving() {
+            return Ok(());
+        }
+        #[cfg(target_os = "ios")]
+        {
+            if crate::ios_scene::take_keyboard_focus_lost() {
+                self.app.focus_lost();
+            }
+            for event in crate::ios_scene::take_physical_key_events() {
+                self.app.modifiers_changed(event.mods);
+                if event.pressed {
+                    self.app.key_down(event.key, event.repeat);
+                    for character in event.characters {
+                        self.app.text(character);
+                    }
+                } else {
+                    self.app.key_up(event.key);
+                }
+            }
+        }
+        #[cfg(all(feature = "ios-overlay", target_os = "ios"))]
+        {
+            let delta = self.overlay.stick_step();
+            if delta != [0.0, 0.0] {
+                self.app.move_pointer_by(delta);
+            }
+        }
         self.app.update(ctx);
         if self.app.video() != self.screen_video {
             self.screen_video = self.app.video();
@@ -92,6 +135,10 @@ impl EventHandler for GgezRunner {
     }
 
     fn draw(&mut self, ctx: &mut Context) -> GameResult {
+        #[cfg(target_os = "ios")]
+        if crate::ios_scene::is_leaving() {
+            return Ok(());
+        }
         let picture = self.render_screen(ctx)?;
         let mut frame = Canvas::from_frame(ctx, Color::BLACK);
         frame.set_sampler(Sampler::nearest_clamp());
@@ -101,6 +148,14 @@ impl EventHandler for GgezRunner {
             DrawParam::new()
                 .dest([x, y])
                 .scale([w / picture.width() as f32, h / picture.height() as f32]),
+        );
+        #[cfg(all(feature = "ios-overlay", target_os = "ios"))]
+        self.overlay.draw(
+            ctx,
+            &mut frame,
+            drawable_size(ctx),
+            self.app.viewport(),
+            self.app.palette(),
         );
         frame.finish(ctx)?;
         self.app.lap(FramePhase::Present);
@@ -121,6 +176,12 @@ impl EventHandler for GgezRunner {
         _dx: f32,
         _dy: f32,
     ) -> GameResult {
+        #[cfg(all(feature = "ios-overlay", target_os = "ios"))]
+        if self.overlay_stick {
+            let [ox, oy] = crate::ios_scene::touch_origin();
+            self.overlay.drag([x - ox, y - oy]);
+            return Ok(());
+        }
         self.sync_mods(ctx);
         self.app.mouse_moved(x, y);
         return Ok(());
@@ -133,6 +194,34 @@ impl EventHandler for GgezRunner {
         x: f32,
         y: f32,
     ) -> GameResult {
+        #[cfg(all(feature = "ios-overlay", target_os = "ios"))]
+        {
+            let [ox, oy] = crate::ios_scene::touch_origin();
+            let pos = [x - ox, y - oy];
+            if let Some(action) = self.overlay.press(
+                ctx,
+                drawable_size(ctx),
+                self.app.viewport(),
+                self.app.palette(),
+                pos,
+            ) {
+                match action {
+                    Action::Key(key, character, mods) => {
+                        self.overlay_key = Some(key);
+                        self.app.modifiers_changed(mods);
+                        self.app.key_down(Some(key), false);
+                        if let Some(character) = character {
+                            self.app.text(character);
+                        }
+                        return Ok(());
+                    }
+                    Action::Stick => {
+                        self.overlay_stick = true;
+                        return Ok(());
+                    }
+                }
+            }
+        }
         self.mouse_button(ctx, button, true, x, y);
         return Ok(());
     }
@@ -144,6 +233,21 @@ impl EventHandler for GgezRunner {
         x: f32,
         y: f32,
     ) -> GameResult {
+        #[cfg(all(feature = "ios-overlay", target_os = "ios"))]
+        {
+            if let Some(key) = self.overlay_key.take() {
+                self.app.key_up(Some(key));
+                return Ok(());
+            }
+            if self.overlay_stick {
+                let tapped = self.overlay.release();
+                self.overlay_stick = false;
+                if tapped {
+                    self.app.click_pointer();
+                }
+                return Ok(());
+            }
+        }
         self.mouse_button(ctx, button, false, x, y);
         return Ok(());
     }
@@ -204,6 +308,12 @@ impl WindowHost for Context {
 
 pub fn drawable_size(ctx: &Context) -> [f32; 2] {
     let (width, height) = ctx.gfx.drawable_size();
+    #[cfg(target_os = "ios")]
+    let (width, height) = if width < height {
+        (height, width)
+    } else {
+        (width, height)
+    };
     return [width, height];
 }
 

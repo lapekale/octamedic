@@ -1,7 +1,10 @@
+#[cfg(not(target_os = "ios"))]
 use rustuition::clipboard::{self, TextClipboard};
 
+#[cfg(not(target_os = "ios"))]
 struct System(arboard::Clipboard);
 
+#[cfg(not(target_os = "ios"))]
 impl TextClipboard for System {
     fn text(&mut self) -> Option<String> {
         return self.0.get_text().ok();
@@ -15,8 +18,13 @@ impl TextClipboard for System {
 /// Points the text boxes' copy and paste at the system clipboard. Without one, like a Linux
 /// session with no display, they copy inside the app only.
 pub fn install() -> Result<(), String> {
-    let system =
-        arboard::Clipboard::new().map_err(|error| format!("No system clipboard: {error}"))?;
-    clipboard::install(Box::new(System(system)));
+    #[cfg(target_os = "ios")]
     return Ok(());
+    #[cfg(not(target_os = "ios"))]
+    {
+        let system =
+            arboard::Clipboard::new().map_err(|error| format!("No system clipboard: {error}"))?;
+        clipboard::install(Box::new(System(system)));
+        return Ok(());
+    }
 }
