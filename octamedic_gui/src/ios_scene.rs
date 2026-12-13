@@ -136,6 +136,28 @@ extern "C" fn log_uncaught_exception(exception: *mut AnyObject) {
     }
 }
 
+// The window's real safe-area insets in physical pixels, left and
+// right, bypassing the zeroed safeAreaInsets winit sees. The overlay
+// keeps its keys inside these.
+pub fn safe_insets() -> [f32; 2] {
+    unsafe {
+        let recorded = RECORDED_WINDOW.load(Ordering::SeqCst) as *mut AnyObject;
+        let Some(window) = recorded.as_ref() else {
+            return [0.0, 0.0];
+        };
+        let insets: EdgeInsets = msg_send![window, octamedicSafeAreaInsets];
+        let screen: *mut AnyObject = msg_send![window, screen];
+        let scale: f64 = match screen.as_ref() {
+            Some(screen) => msg_send![screen, scale],
+            None => 1.0,
+        };
+        [
+            (insets.left * scale) as f32,
+            (insets.right * scale) as f32,
+        ]
+    }
+}
+
 pub fn is_leaving() -> bool {
     LEAVING.load(Ordering::SeqCst)
 }

@@ -130,7 +130,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "set -e\nexport PATH=\"$HOME/.cargo/bin:$PATH\"\ncd \"$SRCROOT\"\ncargo build -p octamedic_gui --target aarch64-apple-ios\ncp \"target/aarch64-apple-ios/debug/octamedic_gui\" \"$TARGET_BUILD_DIR/$EXECUTABLE_PATH\"\nchmod +x \"$TARGET_BUILD_DIR/$EXECUTABLE_PATH\"\nENT=\"$TARGET_TEMP_DIR/$PRODUCT_NAME.app.xcent\"\nif [ -f \"$ENT\" ]; then codesign --force --sign \"$EXPANDED_CODE_SIGN_IDENTITY\" --entitlements \"$ENT\" \"$TARGET_BUILD_DIR/$WRAPPER_NAME\"; else codesign --force --sign \"$EXPANDED_CODE_SIGN_IDENTITY\" \"$TARGET_BUILD_DIR/$WRAPPER_NAME\"; fi\n";
+			shellScript = "set -e\nexport PATH=\"$HOME/.cargo/bin:$PATH\"\ncd \"$SRCROOT\"\ncargo build -p octamedic_gui --target aarch64-apple-ios --features ios-overlay\ncp \"target/aarch64-apple-ios/debug/octamedic_gui\" \"$TARGET_BUILD_DIR/$EXECUTABLE_PATH\"\nchmod +x \"$TARGET_BUILD_DIR/$EXECUTABLE_PATH\"\nENT=\"$TARGET_TEMP_DIR/$PRODUCT_NAME.app.xcent\"\nif [ -f \"$ENT\" ]; then codesign --force --sign \"$EXPANDED_CODE_SIGN_IDENTITY\" --entitlements \"$ENT\" \"$TARGET_BUILD_DIR/$WRAPPER_NAME\"; else codesign --force --sign \"$EXPANDED_CODE_SIGN_IDENTITY\" \"$TARGET_BUILD_DIR/$WRAPPER_NAME\"; fi\n";
 			showEnvVarsInLog = 0;
 		};
 /* End PBXShellScriptBuildPhase section */

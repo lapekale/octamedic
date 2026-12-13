@@ -4,6 +4,9 @@ version = "0.0.4"
 edition.workspace = true
 rust-version.workspace = true
 
+[features]
+ios-overlay = []
+
 [dependencies]
 octamedic_util = {path="../octamedic_util"}
 mmd = {path="../mmd"}

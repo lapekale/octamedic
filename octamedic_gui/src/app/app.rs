@@ -76,6 +76,8 @@ pub struct App {
     repeat_held_back: bool,
     // the modifiers don't say which Alt, and right Alt is the Amiga key
     alts_held: [bool; 2],
+    #[cfg(all(feature = "ios-overlay", target_os = "ios"))]
+    overlay: crate::app::ios_overlay::Overlay,
 }
 
 impl App {
@@ -114,6 +116,8 @@ impl App {
             key_repeat: KeyRepeat::default(),
             repeat_held_back: false,
             alts_held: [false; 2],
+            #[cfg(all(feature = "ios-overlay", target_os = "ios"))]
+            overlay: crate::app::ios_overlay::Overlay::new(ctx)?,
         };
         app.fit_viewport(ctx);
         app.state
@@ -276,6 +280,19 @@ impl EventHandler for App {
             self.video,
             ctx.time.fps()
         ));
+        #[cfg(all(feature = "ios-overlay", target_os = "ios"))]
+        {
+            let [dx, dy] = self.overlay.stick_step();
+            if dx != 0.0 || dy != 0.0 {
+                let screen = screen(self.video);
+                self.pointer = Point::new(
+                    (self.pointer.x + dx.round() as i32).clamp(0, screen.width - 1),
+                    (self.pointer.y + dy.round() as i32).clamp(0, screen.height - 1),
+                );
+                let pos = self.pointer;
+                self.dispatch(Event::MouseMove { pos });
+            }
+        }
         self.state.update();
         self.state.screen_filters.advance_frame();
         self.main.update(&mut self.state);
@@ -306,6 +323,14 @@ impl EventHandler for App {
                 .dest([x, y])
                 .scale([w / picture.width() as f32, h / picture.height() as f32]),
         );
+        #[cfg(all(feature = "ios-overlay", target_os = "ios"))]
+        self.overlay.draw(
+            ctx,
+            &mut frame,
+            drawable_size(ctx),
+            self.viewport,
+            &self.state.palette,
+        );
         frame.finish(ctx)?;
         self.wait_for_next_frame();
         return Ok(());
@@ -329,6 +354,12 @@ impl EventHandler for App {
         _dx: f32,
         _dy: f32,
     ) -> GameResult {
+        #[cfg(all(feature = "ios-overlay", target_os = "ios"))]
+        if self.overlay.stick.is_some() {
+            let [ox, oy] = crate::ios_scene::touch_origin();
+            self.overlay.drag([x - ox, y - oy]);
+            return Ok(());
+        }
         self.mouse_event(ctx, x, y, |pos| Event::MouseMove { pos });
         return Ok(());
     }
@@ -349,6 +380,36 @@ impl EventHandler for App {
         };
         #[cfg(not(target_os = "ios"))]
         let [check_x, check_y] = [x, y];
+        #[cfg(all(feature = "ios-overlay", target_os = "ios"))]
+        {
+            use crate::app::ios_overlay::Action;
+            let action = self.overlay.press(
+                ctx,
+                drawable_size(ctx),
+                self.viewport,
+                &self.state.palette,
+                [check_x, check_y],
+            );
+            match action {
+                Some(Action::Key(key, character, mods)) => {
+                    self.dispatch(Event::Key {
+                        key,
+                        mods,
+                        repeat: false,
+                    });
+                    if let Some(character) = character {
+                        self.dispatch(Event::Text {
+                            character,
+                            mods,
+                            repeat: false,
+                        });
+                    }
+                    return Ok(());
+                }
+                Some(Action::Stick) => return Ok(()),
+                None => {}
+            }
+        }
         if !self.viewport.contains([check_x, check_y]) {
             return Ok(());
         }
@@ -368,6 +429,26 @@ impl EventHandler for App {
         x: f32,
         y: f32,
     ) -> GameResult {
+        #[cfg(all(feature = "ios-overlay", target_os = "ios"))]
+        {
+            let was_stick = self.overlay.stick.is_some();
+            let tapped = self.overlay.release();
+            if tapped {
+                let pos = self.pointer;
+                self.dispatch(Event::MouseDown {
+                    pos,
+                    button: event::MouseButton::Left,
+                });
+                self.dispatch(Event::MouseUp {
+                    pos,
+                    button: event::MouseButton::Left,
+                });
+                return Ok(());
+            }
+            if was_stick {
+                return Ok(());
+            }
+        }
         if let Some(button) = mouse_button(button) {
             if button == event::MouseButton::Right {
                 self.state.right_button_held = false;
