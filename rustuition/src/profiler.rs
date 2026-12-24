@@ -3,8 +3,10 @@
 
 use std::{
     fmt::Write,
-    time::{Duration, Instant},
+    time::Duration,
 };
+
+use instant::Instant;
 
 /// Histograms have 10 µs buckets up to 100 ms and an overflow bucket after that, about 40 KB each.
 const BUCKET_NANOS: u64 = 10_000;

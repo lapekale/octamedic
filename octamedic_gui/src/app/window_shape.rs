@@ -1,4 +1,6 @@
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use instant::Instant;
 
 // how long after the last resize event the window counts as let go of
 const SETTLE: Duration = Duration::from_millis(150);

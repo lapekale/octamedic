@@ -267,12 +267,12 @@ fn save_active_instrument(state: &mut AppState) {
         InstrumentSaveType::Wav => export::wav(sample),
     };
     let file_name = instrument_file_name(name, save_type);
-    let path = state.browser.path().join(&file_name);
+    let path = save_path(state, &file_name);
     if path.is_dir() {
         state.notify(format!("There's a folder called {file_name}"));
         return;
     }
-    if !path.exists() {
+    if !save_path_exists(&path) {
         write_file(state, path, &bytes);
         return;
     }
@@ -300,23 +300,104 @@ fn instrument_file_name(name: &str, save_type: InstrumentSaveType) -> String {
     return name;
 }
 
+fn save_path(state: &AppState, name: &str) -> PathBuf {
+    #[cfg(target_family = "wasm")]
+    return PathBuf::from("/drop").join(name);
+    #[cfg(not(target_family = "wasm"))]
+    return state.browser.path().join(name);
+}
+
+fn save_path_exists(path: &std::path::Path) -> bool {
+    #[cfg(target_family = "wasm")]
+    {
+        let name = path.file_name().and_then(|s| s.to_str()).unwrap_or_default();
+        return crate::app::files::web_mount::list_files("drop").iter().any(|entry| entry.name == name);
+    }
+    #[cfg(not(target_family = "wasm"))]
+    return path.exists();
+}
+
+#[cfg(target_family = "wasm")]
+thread_local! {
+    static WRITES: std::cell::RefCell<Vec<(u32, PathBuf, Option<Vec<u8>>, bool)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[cfg(target_family = "wasm")]
+fn queue_write(state: &mut AppState, path: PathBuf, bytes: &[u8], song: bool) -> bool {
+    match crate::app::files::web_mount::write_file(&path.to_string_lossy(), bytes) {
+        Ok(ticket) => {
+            WRITES.with(|writes| writes.borrow_mut().push((ticket, path, song.then(|| bytes.to_vec()), false)));
+            state.notify("Saving…");
+            return true;
+        }
+        Err(error) => state.notify(error),
+    }
+    return false;
+}
+
+#[cfg(target_family = "wasm")]
+pub fn queue_web_delete(path: PathBuf) -> Result<(), String> {
+    let ticket = crate::app::files::web_mount::delete_file(&path.to_string_lossy())?;
+    WRITES.with(|writes| writes.borrow_mut().push((ticket, path, None, true)));
+    return Ok(());
+}
+
+#[cfg(target_family = "wasm")]
+pub fn poll_web_writes(state: &mut AppState) {
+    use mmd::mmd::{conversion::ToModule, writer::OctamedMMDWriter};
+    WRITES.with(|writes| {
+        let mut writes = writes.borrow_mut();
+        let mut pending = Vec::new();
+        for (ticket, path, song, deleting) in writes.drain(..) {
+            match crate::app::files::web_mount::take_result(ticket) {
+                None => pending.push((ticket, path, song, deleting)),
+                Some(Err(error)) => state.notify(format!("{}: {error}", if deleting { "Can't delete it" } else { "Can't save it" })),
+                Some(Ok(())) => {
+                    if deleting {
+                        let folder = state.browser.path().to_path_buf();
+                        let _ = state.browser.open(folder);
+                        state.notify("Deleted file");
+                        continue;
+                    }
+                    if let Some(bytes) = song {
+                        let module = state.project_mut().to_module();
+                        if OctamedMMDWriter::new().write_module(&module).is_ok_and(|current| current == bytes) {
+                            state.mark_saved();
+                        }
+                    }
+                    let _ = state.browser.open("/drop");
+                    let name = path.file_name().map(|name| name.to_string_lossy().into_owned());
+                    state.browser.select_file(name.clone());
+                    state.notify(format!("Saved {}", name.as_deref().unwrap_or_default()));
+                }
+            }
+        }
+        *writes = pending;
+    });
+}
+
 // returns whether it was written
 fn write_file(state: &mut AppState, path: PathBuf, bytes: &[u8]) -> bool {
-    if std::fs::write(&path, bytes).is_err() {
-        state.notify("Can't save it");
-        return false;
+    #[cfg(target_family = "wasm")]
+    return queue_write(state, path, bytes, false);
+    #[cfg(not(target_family = "wasm"))]
+    {
+        if std::fs::write(&path, bytes).is_err() {
+            state.notify("Can't save it");
+            return false;
+        }
+        let folder = state.browser.path().to_path_buf();
+        let _ = state.browser.open(folder);
+        let file_name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned());
+        state.notify(format!(
+            "Saved {}",
+            file_name.as_deref().unwrap_or_default()
+        ));
+        state.browser.select_file(file_name);
+        return true;
     }
-    let folder = state.browser.path().to_path_buf();
-    let _ = state.browser.open(folder);
-    let file_name = path
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned());
-    state.notify(format!(
-        "Saved {}",
-        file_name.as_deref().unwrap_or_default()
-    ));
-    state.browser.select_file(file_name);
-    return true;
 }
 
 fn save_song_in_picked_format(state: &mut AppState, file_name_hint: &str) {
@@ -350,12 +431,12 @@ fn save_mod1_with_instruments(state: &mut AppState, file_name_hint: &str) {
         }
     };
     let file_name = file_name_with_extension(file_name_hint, "mmd1");
-    let path = state.browser.path().join(&file_name);
+    let path = save_path(state, &file_name);
     if path.is_dir() {
         state.notify(format!("There's a folder called {file_name}"));
         return;
     }
-    if !path.exists() {
+    if !save_path_exists(&path) {
         write_song(state, path, &bytes);
         return;
     }
@@ -386,11 +467,11 @@ fn save_wav_dialog(file_name_hint: String, sequence_length: usize) -> Dialog {
             .map_err(|error| error.to_string())?;
         let bytes = recording.to_wav_bytes();
         let file_name = file_name_with_extension(&file_name_hint, "wav");
-        let path = state.browser.path().join(&file_name);
+        let path = save_path(state, &file_name);
         if path.is_dir() {
             return Err(format!("There's a folder called {file_name}"));
         }
-        if !path.exists() {
+        if !save_path_exists(&path) {
             write_file(state, path, &bytes);
             return Ok(());
         }
@@ -421,6 +502,12 @@ fn file_name_with_extension(name: &str, extension: &str) -> String {
 
 // only the module is the song saved, a WAV render or an instrument goes through write_file
 fn write_song(state: &mut AppState, path: PathBuf, bytes: &[u8]) {
+    #[cfg(target_family = "wasm")]
+    {
+        queue_write(state, path, bytes, true);
+        return;
+    }
+    #[cfg(not(target_family = "wasm"))]
     if write_file(state, path, bytes) {
         state.mark_saved();
     }

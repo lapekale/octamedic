@@ -5,14 +5,16 @@ pub mod browser;
 pub mod load_instrument;
 pub mod preview;
 pub mod shortcuts;
+#[cfg(target_family = "wasm")]
+pub(crate) mod web_mount;
 
-use std::{
-    fmt::Display,
-    fs, io,
-    path::{Path, PathBuf},
-};
+use std::{fmt::Display, fs, io, path::{Path, PathBuf}};
+#[cfg(target_family = "wasm")]
+use std::io::Cursor;
 
 use mmd::mmd::{conversion::FromModule, error::MmdError, parser::OctamedMMDParser};
+#[cfg(target_family = "wasm")]
+use mmd::utility::bytes::Offset;
 use octamedic_config::{
     FOLDER_ROOT_NAME, config_file, get_config_directory_root, missing_folder_error,
 };
@@ -85,6 +87,19 @@ impl Display for ModuleLoadError {
 
 // a file can hold several modules, only the first is used
 pub fn load_module(path: &Path) -> Result<OctamedicProject, ModuleLoadError> {
+    #[cfg(target_family = "wasm")]
+    if let Some(parent) = path.parent().filter(|parent| {
+        *parent == Path::new("/drop") || *parent == Path::new("/example_meds")
+    }) {
+        let directory = parent.file_name().and_then(|name| name.to_str()).unwrap_or_default();
+        let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
+        let bytes = web_mount::file_bytes(directory, name).ok_or(ModuleLoadError::NoModule)?;
+        let mut stream = Cursor::new(bytes);
+        let module = OctamedMMDParser::new()
+            .parse_module(&mut stream, Offset(0))
+            .map_err(ModuleLoadError::Unreadable)?;
+        return Ok(OctamedicProject::from_module(&module));
+    }
     let modules = OctamedMMDParser::new()
         .parse_file(path)
         .map_err(ModuleLoadError::Unreadable)?;

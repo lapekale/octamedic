@@ -178,7 +178,23 @@ fn drives() -> Vec<Shortcut> {
 }
 
 // where removable drives and WSL's windows drives get mounted
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(target_family = "wasm")]
+fn drives() -> Vec<Shortcut> {
+    return vec![
+        Shortcut {
+            name: "DROP".to_owned(),
+            path: PathBuf::from("/drop"),
+            kind: ShortcutKind::System,
+        },
+        Shortcut {
+            name: "example_meds".to_owned(),
+            path: PathBuf::from("/example_meds"),
+            kind: ShortcutKind::System,
+        },
+    ];
+}
+
+#[cfg(all(not(target_family = "wasm"), not(any(windows, target_os = "macos"))))]
 fn drives() -> Vec<Shortcut> {
     let root = Shortcut {
         name: "/".to_owned(),

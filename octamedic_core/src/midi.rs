@@ -5,9 +5,9 @@ use std::{
         mpsc::{self, Receiver, RecvTimeoutError},
     },
     thread,
-    time::Instant,
 };
 
+use instant::Instant;
 use midir::{MidiInput, MidiInputConnection, MidiOutput, MidiOutputConnection};
 use wmidi::MidiMessage;
 

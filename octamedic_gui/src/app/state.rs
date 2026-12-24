@@ -2,9 +2,10 @@ use std::{
     collections::{HashSet, VecDeque},
     path::PathBuf,
     sync::Arc,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
+use instant::Instant;
 use mmd::{mmd::module::SONG_TRACKS, utility::note::SEMITONES_PER_OCTAVE};
 use octamedic_config::{Config, PREVIEW_GAIN_RANGE, SavedMidiPort};
 use octamedic_core::{
@@ -469,6 +470,8 @@ impl AppState {
     pub fn update(&mut self) {
         self.flush_config();
         self.browser.poll();
+        #[cfg(target_family = "wasm")]
+        crate::app::header::files::poll_web_writes(self);
         play_decoded_preview(self);
         let sent: Vec<Vec<u8>> = self
             .midi_sent
@@ -955,6 +958,7 @@ impl AppState {
 
     /// Called from MIDI's own thread as each message comes in, so the window's event loop can
     /// call [`take_midi`](Self::take_midi) straight away instead of at the next frame.
+    #[cfg_attr(target_family = "wasm", allow(dead_code))]
     pub fn set_midi_waker(&mut self, wake: MidiWaker) {
         self.midi_waker = Some(wake);
         // one that's open already was opened without it
@@ -978,6 +982,14 @@ impl AppState {
     /// Waits until `deadline`, taking what the MIDI keyboard sends as it comes rather than at
     /// the next frame. Without a MIDI input it only sleeps.
     pub fn wait_for_midi(&mut self, deadline: Instant) {
+        // a sleep would freeze the page; the browser paces frames
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = deadline;
+            self.take_midi();
+            return;
+        }
+        #[cfg(not(target_family = "wasm"))]
         while Instant::now() < deadline {
             let Some(listener) = &self.midi_listener else {
                 std::thread::sleep(deadline.saturating_duration_since(Instant::now()));

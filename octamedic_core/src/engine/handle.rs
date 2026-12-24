@@ -1,3 +1,4 @@
+#[cfg_attr(target_family = "wasm", allow(unused_imports))]
 use std::{
     fmt::Display,
     ops::Range,
@@ -306,12 +307,42 @@ pub struct EngineHandle {
     shutdown: Option<Sender<()>>,
     status: Arc<EngineStatus>,
     thread: Option<JoinHandle<()>>,
+    // on wasm there are no threads, so the stream lives here instead
+    stream: Option<Stream>,
+    #[cfg(target_family = "wasm")]
+    stream_started: std::sync::atomic::AtomicBool,
     passthrough: Passthrough,
 }
 
 impl EngineHandle {
     /// Plays through the device with the id `device`, or the default one with `None`.
     pub fn spawn(machine: AmigaClock, device: Option<&str>) -> Result<Self, EngineError> {
+        #[cfg(target_family = "wasm")]
+        return Self::spawn_here(machine, device);
+        #[cfg(not(target_family = "wasm"))]
+        return Self::spawn_threaded(machine, device);
+    }
+
+    #[cfg(target_family = "wasm")]
+    fn spawn_here(machine: AmigaClock, device: Option<&str>) -> Result<Self, EngineError> {
+        let (commands, receiver) = mpsc::channel();
+        let status = Arc::new(EngineStatus::default());
+        let passthrough = Passthrough::default();
+        let device = device.map(str::to_owned);
+        let stream = open_stream(device, receiver, status.clone(), machine, passthrough.clone())?;
+        return Ok(Self {
+            commands,
+            shutdown: None,
+            status,
+            thread: None,
+            stream: Some(stream),
+            stream_started: std::sync::atomic::AtomicBool::new(false),
+            passthrough,
+        });
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    fn spawn_threaded(machine: AmigaClock, device: Option<&str>) -> Result<Self, EngineError> {
         let device = device.map(str::to_owned);
         let (commands, receiver) = mpsc::channel();
         let (shutdown, shutdown_receiver) = mpsc::channel::<()>();
@@ -350,6 +381,7 @@ impl EngineHandle {
             shutdown: Some(shutdown),
             status,
             thread: Some(thread),
+            stream: None,
             passthrough,
         });
     }
@@ -362,6 +394,9 @@ impl EngineHandle {
             shutdown: None,
             status: Arc::new(EngineStatus::default()),
             thread: None,
+            stream: None,
+            #[cfg(target_family = "wasm")]
+            stream_started: std::sync::atomic::AtomicBool::new(false),
             passthrough: Passthrough::default(),
         };
     }
@@ -534,7 +569,24 @@ impl EngineHandle {
         self.send(EngineCommand::Preview(None));
     }
 
+    /// Browsers only start sound after a press, so this is asked again on the first ones.
+    pub fn resume(&self) {
+        if let Some(stream) = &self.stream {
+            // CPAL's Web Audio play() starts a scheduling loop on every call.
+            // Start it once, on the first user gesture.
+            #[cfg(target_family = "wasm")]
+            if self.stream_started.swap(true, Ordering::Relaxed) {
+                return;
+            }
+            if stream.play().is_err() {
+                #[cfg(target_family = "wasm")]
+                self.stream_started.store(false, Ordering::Relaxed);
+            }
+        }
+    }
+
     pub fn shut_down(&mut self) {
+        self.stream.take();
         self.shutdown.take();
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
@@ -572,7 +624,13 @@ fn open_stream(
     };
     let config = device.default_output_config().map_err(EngineError::audio)?;
     let engine = OctamedicEngine::new(commands, status, config.sample_rate(), machine);
-    let stream_config = config.config();
+    let mut stream_config = config.config();
+    #[cfg(target_family = "wasm")]
+    {
+        // CPAL's Web Audio default is 2048 frames. Give the browser more time to
+        // schedule the next chunk when rendering blocks the main thread.
+        stream_config.buffer_size = cpal::BufferSize::Fixed(4096);
+    }
     let input = passthrough.listener(stream_config.sample_rate);
     let stream = match config.sample_format() {
         SampleFormat::F32 => build_stream::<f32>(&device, &stream_config, engine, input),
@@ -581,6 +639,7 @@ fn open_stream(
         SampleFormat::I32 => build_stream::<i32>(&device, &stream_config, engine, input),
         format => Err(EngineError::UnsupportedSampleFormat(format)),
     }?;
+    #[cfg(not(target_family = "wasm"))]
     stream.play().map_err(EngineError::audio)?;
     return Ok(stream);
 }

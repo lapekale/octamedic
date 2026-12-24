@@ -1,4 +1,6 @@
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use instant::Instant;
 
 /// Slides content that's too wide for its viewport: waits, scrolls to the end, waits again, then
 /// snaps back to the start.

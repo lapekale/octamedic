@@ -2580,6 +2580,7 @@ name = "octamedic_core"
 version = "0.2.0"
 dependencies = [
  "cpal",
+ "instant",
  "midir",
  "mmd",
  "octamedic_util",
@@ -2598,6 +2599,7 @@ dependencies = [
  "fs4",
  "ggez",
  "image",
+ "instant",
  "log",
  "mmd",
  "objc2 0.6.4",
@@ -2608,7 +2610,11 @@ dependencies = [
  "serde",
  "softbuffer",
  "toml",
+ "wasm-bindgen",
+ "web-sys",
+ "wgpu",
  "windows-sys 0.61.2",
+ "js-sys",
 ]
 
 [[package]]
@@ -3106,6 +3112,7 @@ version = "0.1.0"
 dependencies = [
  "ab_glyph",
  "ggez",
+ "instant",
 ]
 
 [[package]]

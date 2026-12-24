@@ -26,8 +26,15 @@ static STARTED: AtomicBool = AtomicBool::new(false);
 
 /// Where the last crash is written: the config folder, or the temp folder if there isn't one.
 pub fn path() -> PathBuf {
-    let folder = octamedic_config::get_config_directory_root().unwrap_or_else(std::env::temp_dir);
-    return folder.join(FILE_NAME);
+    // no folders in a browser, and temp_dir panics there
+    #[cfg(target_family = "wasm")]
+    return PathBuf::from(FILE_NAME);
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let folder =
+            octamedic_config::get_config_directory_root().unwrap_or_else(std::env::temp_dir);
+        return folder.join(FILE_NAME);
+    }
 }
 
 pub fn note(line: String) {
@@ -109,8 +116,17 @@ impl Log for CrashLogger {
 }
 
 fn add(entry: &str) {
-    let first = !STARTED.swap(true, Ordering::SeqCst);
-    let _ = add_to(&path(), entry, first);
+    // no file to write in a browser; the console is the crash log there
+    #[cfg(target_family = "wasm")]
+    {
+        web_sys::console::error_1(&entry.into());
+        return;
+    }
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let first = !STARTED.swap(true, Ordering::SeqCst);
+        let _ = add_to(&path(), entry, first);
+    }
 }
 
 fn add_to(path: &Path, entry: &str, first: bool) -> io::Result<()> {

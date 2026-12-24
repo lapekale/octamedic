@@ -32,6 +32,9 @@ pub struct DiskSpace {
 
 impl DiskSpace {
     fn of(path: &Path) -> Option<Self> {
+        #[cfg(target_family = "wasm")]
+        return None;
+        #[cfg(not(target_family = "wasm"))]
         return Some(Self {
             total: fs4::total_space(path).ok()?,
             available: fs4::available_space(path).ok()?,
@@ -63,6 +66,9 @@ const READ_ERROR: &str = "Can't read the folder";
 
 impl Browser {
     pub fn new() -> Self {
+        #[cfg(target_family = "wasm")]
+        let path = PathBuf::from("/drop");
+        #[cfg(not(target_family = "wasm"))]
         let path = files::get_projects_directory_root().unwrap_or_else(|| PathBuf::from("."));
         let mut browser = Self {
             path: path.clone(),
@@ -109,6 +115,17 @@ impl Browser {
     /// finds them.
     pub fn open(&mut self, path: impl Into<PathBuf>) -> io::Result<()> {
         let path = path.into();
+        #[cfg(target_family = "wasm")]
+        if path == Path::new("/drop") || path == Path::new("/example_meds") {
+            let directory = path.file_name().and_then(|name| name.to_str()).unwrap_or_default().to_owned();
+            self.disk_space = None;
+            self.path = path;
+            self.folders.clear();
+            self.files = super::web_mount::list_files(&directory);
+            self.selected_file = None;
+            self.loading = None;
+            return Ok(());
+        }
         let mut entries = fs::read_dir(&path)?;
         let (mut first, exhausted) = read_batch(&mut entries, FIRST_BATCH);
         first.sort();
@@ -145,6 +162,14 @@ impl Browser {
         if name.is_empty() || name.contains(['/', '\\']) {
             return Err("Can't delete that".to_owned());
         }
+        #[cfg(target_family = "wasm")]
+        if self.path == Path::new("/drop") {
+            return crate::app::header::files::queue_web_delete(self.path.join(name));
+        }
+        #[cfg(target_family = "wasm")]
+        if self.path == Path::new("/example_meds") {
+            return Err("This folder is read-only".to_owned());
+        }
         fs::remove_file(self.path.join(name)).map_err(|_| "Can't delete the file".to_owned())?;
         return self.show_again();
     }
@@ -159,6 +184,10 @@ impl Browser {
     }
 
     pub fn is_empty(&self) -> bool {
+        #[cfg(target_family = "wasm")]
+        if self.path == Path::new("/drop") || self.path == Path::new("/example_meds") {
+            return self.files.is_empty();
+        }
         return fs::read_dir(&self.path).is_ok_and(|mut entries| entries.next().is_none());
     }
 
@@ -173,6 +202,19 @@ impl Browser {
 
     /// Adds what the folder's reading has found since the last time.
     pub fn poll(&mut self) {
+        #[cfg(target_family = "wasm")]
+        if self.path == Path::new("/drop") || self.path == Path::new("/example_meds") {
+            let directory = self.path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
+            let files = super::web_mount::list_files(&directory);
+            if self.files != files {
+                let selected = self.selected_file.take();
+                self.files = files;
+                self.selected_file = selected.filter(|name| {
+                    self.files.iter().any(|file| file.name == *name)
+                });
+            }
+            return;
+        }
         let Some(incoming) = self.loading.take() else {
             return;
         };

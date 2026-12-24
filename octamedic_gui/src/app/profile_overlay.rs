@@ -1,5 +1,6 @@
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
+use instant::Instant;
 use rustuition::{
     painter::{CHAR_HEIGHT, CHAR_WIDTH, Painter, Pen},
     profiler::{self, FRAME_PHASE_COUNT, FrameOutcome, FramePhase, FrameTimings, Histogram},

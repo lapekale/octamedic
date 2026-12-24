@@ -1,18 +1,21 @@
+#[cfg_attr(target_family = "wasm", allow(unused_imports))]
 use std::{
     collections::HashSet,
     path::PathBuf,
     sync::mpsc::{self, Receiver, TryRecvError},
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use ggez::winit::{dpi::PhysicalSize, window::Window};
 use image::ImageError;
+use instant::Instant; // std's Instant panics on wasm
 use octamedic_config::Config;
 use octamedic_core::{
     amiga::clock::VideoStandard, data::project::OctamedicProject, engine::handle::EngineHandle,
     midi::MidiWaker,
 };
+#[cfg_attr(target_family = "wasm", allow(unused_imports))]
 use octamedic_util::{
     primitives::Flip,
     update::{self, Release},
@@ -85,6 +88,8 @@ pub struct App {
     scale_mode: ScaleMode,
     viewport: Viewport,
     window_shape: WindowShape,
+    #[cfg(target_family = "wasm")]
+    browser_view: Option<([f64; 3], VideoStandard)>,
     fullscreen: FullscreenState,
     // in screen pixels
     pointer: Point,
@@ -153,6 +158,8 @@ impl App {
             scale_mode: ScaleMode::Fit,
             viewport: Viewport::default(),
             window_shape: WindowShape::new(drawable_size),
+            #[cfg(target_family = "wasm")]
+            browser_view: None,
             fullscreen: FullscreenState::default(),
             pointer: Point::new(0, 0),
             window_pointer: [0.0, 0.0],
@@ -203,6 +210,7 @@ impl App {
 
     /// For an event loop that waits for events: `wake` is called from MIDI's own thread when a
     /// message comes in, and the loop then calls [`take_midi`](Self::take_midi).
+    #[cfg_attr(target_family = "wasm", allow(dead_code))]
     pub fn set_midi_waker(&mut self, wake: MidiWaker) {
         self.state.set_midi_waker(wake);
     }
@@ -280,6 +288,7 @@ impl App {
     }
 
     // a windowed window goes back to the screen's shape once it's been resized
+    #[cfg(not(target_family = "wasm"))]
     fn keep_window_shape(&mut self, window: &Window) {
         let free = !window.is_maximized() && window.fullscreen().is_none();
         let limit = window.current_monitor().map(|monitor| {
@@ -297,6 +306,39 @@ impl App {
         let settled = self.window_shape.settle(Instant::now(), shape, limit, free);
         if let Some([width, height]) = settled {
             window.set_inner_size(PhysicalSize::new(width as u32, height as u32));
+        }
+    }
+
+    // A browser canvas has no window manager to resize it with the viewport.
+    #[cfg(target_family = "wasm")]
+    fn keep_window_shape(&mut self, window: &Window) {
+        if self.state.fullscreen() || window.fullscreen().is_some() {
+            self.browser_view = None;
+            return;
+        }
+        let Some(browser) = web_sys::window() else {
+            return;
+        };
+        let (Some(width), Some(height)) = (
+            browser.inner_width().ok().and_then(|value| value.as_f64()),
+            browser.inner_height().ok().and_then(|value| value.as_f64()),
+        ) else {
+            return;
+        };
+        if width <= 0.0 || height <= 0.0 {
+            return;
+        }
+        let view = ([width, height, browser.device_pixel_ratio()], self.video);
+        if self.browser_view == Some(view) {
+            return;
+        }
+        self.browser_view = Some(view);
+        let [width, height] = crate::start_placement(window, self.video).size;
+        let size = PhysicalSize::new((width as u32).max(1), (height as u32).max(1));
+        if window.inner_size() != size {
+            // winit also updates the canvas CSS size and sends a Resized event,
+            // which reconfigures the renderer and keeps pointer coordinates aligned.
+            window.set_inner_size(size);
         }
     }
 
@@ -448,6 +490,9 @@ impl App {
 
     /// At the pointer, which is at `x`, `y` now. A touch is the left button.
     pub fn mouse_button(&mut self, button: event::MouseButton, pressed: bool, x: f32, y: f32) {
+        if pressed {
+            self.state.engine.resume();
+        }
         self.window_pointer = [x, y];
         // presses in the bars around the screen would land on its edge
         if pressed && !self.viewport.contains([x, y]) {
@@ -491,6 +536,7 @@ impl App {
     /// repeats. `repeat` is worked out like ggez does: the same scancode pressed again without a
     /// release in between.
     pub fn key_down(&mut self, key: Option<KeyCode>, repeat: bool) {
+        self.state.engine.resume();
         self.key_repeated = repeat;
         let Some(key) = key else {
             return;
@@ -789,6 +835,10 @@ impl CursorPixels {
 
 fn start_update_check() -> Receiver<Release> {
     let (sender, receiver) = mpsc::channel();
+    // no threads or curl in a browser
+    #[cfg(target_family = "wasm")]
+    drop(sender);
+    #[cfg(not(target_family = "wasm"))]
     thread::spawn(move || {
         if let Some(release) = update::newer_release(env!("CARGO_PKG_VERSION")) {
             let _ = sender.send(release);

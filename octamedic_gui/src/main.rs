@@ -33,6 +33,7 @@ mod framework;
 mod ggez_runner;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(not(target_family = "wasm"))]
 mod software;
 #[cfg(windows)]
 mod system_keys;
@@ -56,6 +57,25 @@ const MONITOR_SHARE: f32 = 0.9;
 
 // lets someone whose window won't open try another backend without finding config.toml
 const GRAPHICS_VARIABLE: &str = "OCTAMEDIC_GRAPHICS";
+
+#[cfg(target_family = "wasm")]
+#[wasm_bindgen::prelude::wasm_bindgen(start)]
+fn wasm_start() {
+    use wasm_bindgen::{JsValue, closure::Closure};
+
+    // midir requests browser access asynchronously. Let the host start it from a user gesture.
+    let initialize = Closure::<dyn FnMut() -> u32>::new(|| {
+        (octamedic_core::midi::input_devices().len()
+            + octamedic_core::midi::output_devices().len()) as u32
+    });
+    let _ = js_sys::Reflect::set(
+        &js_sys::global(),
+        &JsValue::from_str("octamedicInitializeMidi"),
+        initialize.as_ref(),
+    );
+    initialize.forget();
+    main();
+}
 
 fn main() {
     crash_log::log_panics();
@@ -95,6 +115,8 @@ fn main() {
         );
     }
     crash_log::log_error(&message);
+    // no process to exit in a browser
+    #[cfg(not(target_family = "wasm"))]
     std::process::exit(1);
 }
 
@@ -109,6 +131,11 @@ fn graphics_backend(config: &Config, errors: &mut Vec<String>) -> GraphicsBacken
 }
 
 fn ggez_backend(graphics: GraphicsBackend) -> Backend {
+    // WebGPU adapter request is async and never answers in a browser; WebGL2 does
+    #[cfg(target_family = "wasm")]
+    if graphics == GraphicsBackend::Auto {
+        return Backend::Gl;
+    }
     return match graphics {
         // never asked of ggez, run goes to the software runner first
         GraphicsBackend::Auto | GraphicsBackend::Software => Backend::All,
@@ -126,6 +153,7 @@ fn run(
     config_path: Option<PathBuf>,
     errors: &[String],
 ) -> GameResult<Infallible> {
+    #[cfg(not(target_family = "wasm"))]
     if graphics == GraphicsBackend::Software {
         return software::run_software(project, config, config_path, errors);
     }
@@ -151,6 +179,7 @@ fn run(
         .build()?;
     #[cfg(target_os = "macos")]
     macos::ask_before_quitting();
+    show_canvas(ctx.gfx.window());
     open_window(&mut ctx, mode, config.video)?;
     #[cfg(windows)]
     system_keys::keep_menu_closed(ctx.gfx.window());
@@ -176,6 +205,23 @@ fn run(
     event::run(ctx, event_loop, runner);
 }
 
+/// winit leaves the canvas out of the page; put it in the body for the shell to style.
+#[cfg(target_family = "wasm")]
+pub fn show_canvas(window: &Window) {
+    use ggez::winit::platform::web::WindowExtWebSys;
+
+    let canvas = window.canvas();
+    if let Some(body) = web_sys::window()
+        .and_then(|window| window.document())
+        .and_then(|document| document.body())
+    {
+        let _ = body.append_child(&canvas);
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
+pub fn show_canvas(_window: &Window) {}
+
 /// Where a new window goes and how big it is, both in physical pixels.
 pub struct Placement {
     pub size: [f32; 2],
@@ -197,7 +243,19 @@ pub fn start_placement(window: &Window, video: VideoStandard) -> Placement {
             size.height as f32 * MONITOR_SHARE - frame_height,
         ]
     });
+    // winit reports a 0x0 monitor in the browser; size to the viewport instead,
+    // leaving room for the shell footer under the canvas
+    #[cfg(target_family = "wasm")]
+    let space = web_sys::window().and_then(|browser| {
+        let scale = window.scale_factor() as f32;
+        let width = browser.inner_width().ok()?.as_f64()? as f32 * scale;
+        let height = browser.inner_height().ok()?.as_f64()? as f32 * scale;
+        return Some([width, height - 48.0 * scale]);
+    });
     let size = screen.window_size(start_scale(screen, most, space));
+    #[cfg(target_family = "wasm")]
+    let position = None;
+    #[cfg(not(target_family = "wasm"))]
     let position = monitor.map(|monitor| {
         let outer = [size[0] + frame_width, size[1] + frame_height];
         centered(&monitor, outer)
@@ -247,6 +305,9 @@ fn start_scale(screen: Screen, most: f32, space: Option<[f32; 2]>) -> f32 {
     let fit = space.map_or(most, |[space_width, space_height]| {
         (space_width / width).min(space_height / height)
     });
+    #[cfg(target_family = "wasm")]
+    return most.min(fit).max(0.01);
+    #[cfg(not(target_family = "wasm"))]
     return most.min(fit).max(1.0);
 }
 

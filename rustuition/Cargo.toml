@@ -11,6 +11,10 @@ ggez = ["dep:ggez"]
 [dependencies]
 ab_glyph = "0.2.32"
 ggez = { version = "0.9.3", default-features = false, optional = true }
+instant = "0.1"
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+instant = { version = "0.1", features = ["wasm-bindgen"] }
 
 [lints]
 workspace = true

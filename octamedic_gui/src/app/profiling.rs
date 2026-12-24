@@ -1,8 +1,10 @@
 use std::{
     fs, io,
     path::Path,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
+
+use instant::Instant;
 
 use octamedic_core::amiga::clock::VideoStandard;
 use rustuition::{

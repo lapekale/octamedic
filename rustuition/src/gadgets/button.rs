@@ -1,8 +1,10 @@
 use std::{
     marker::PhantomData,
     rc::Rc,
-    time::{Duration, Instant},
+    time::Duration,
 };
+
+use instant::Instant;
 
 use crate::{
     clickable::{Click, Clickable},
